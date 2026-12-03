@@ -4,7 +4,8 @@
 FROM python:3.14-slim AS builder
 
 ARG LANGFLOW_VERSION
-ENV DEBIAN_FRONTEND=noninteractive
+ENV DEBIAN_FRONTEND=noninteractive \
+    UV_LINK_MODE=copy
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
