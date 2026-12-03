@@ -3,8 +3,16 @@ name: Build Langflow (x86-64-v2)
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: '指定版本号（留空则自动获取 PyPI 最新版）'
+      mode:
+        description: '版本获取方式'
+        type: choice
+        required: true
+        default: 'latest-stable'
+        options:
+          - latest-stable   # 自动获取最新正式稳定版（排除 rc/alpha/beta）
+          - custom          # 使用下方手动输入的版本号
+      custom_version:
+        description: '指定版本号（仅在上方选 custom 时生效，如 1.3.0）'
         required: false
         default: ''
       force_build:
@@ -36,21 +44,29 @@ jobs:
       - name: Get target Langflow version & check if exists
         id: check
         run: |
-          # 1. 将仓库名转为全小写（ghcr.io 强制要求）
           IMAGE_NAME=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           echo "image_name=${IMAGE_NAME}" >> $GITHUB_OUTPUT
 
-          # 2. 获取目标版本号（优先用手动输入，否则查 PyPI 最新版）
-          INPUT_VER="${{ github.event.inputs.version }}"
-          if [ -n "$INPUT_VER" ]; then
-            VERSION="$INPUT_VER"
+          if [ "${{ github.event.inputs.mode }}" == "custom" ]; then
+            VERSION="${{ github.event.inputs.custom_version }}"
+            if [ -z "$VERSION" ]; then
+              echo "Error: 选择了 custom 模式但未填写版本号"
+              exit 1
+            fi
           else
-            VERSION=$(curl -s https://pypi.org/pypi/langflow/json | jq -r '.info.version')
+            # 从 PyPI 获取所有版本，严格过滤掉预发布版本（rc/a/b/dev），取最新稳定版
+            VERSION=$(python3 -c "
+          import urllib.request, json, re
+          data = json.loads(urllib.request.urlopen('https://pypi.org/pypi/langflow/json').read())
+          stable = [v for v in data['releases'].keys() if re.fullmatch(r'\d+\.\d+\.\d+', v)]
+          stable.sort(key=lambda s: [int(x) for x in s.split('.')])
+          print(stable[-1])
+          ")
           fi
+
           echo "Target Langflow version: ${VERSION}"
           echo "version=${VERSION}" >> $GITHUB_OUTPUT
 
-          # 3. 检查 ghcr.io 是否已有该版本镜像
           if [ "${{ github.event.inputs.force_build }}" == "true" ]; then
             echo "should_build=true" >> $GITHUB_OUTPUT
           elif docker manifest inspect "${{ env.REGISTRY }}/${IMAGE_NAME}:${VERSION}" > /dev/null 2>&1; then
