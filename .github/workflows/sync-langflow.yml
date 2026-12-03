@@ -107,6 +107,8 @@ jobs:
           context: .
           platforms: linux/amd64
           push: true
+          provenance: false
+          sbom: false
           build-args: |
             LANGFLOW_VERSION=${{ steps.check.outputs.version }}
           tags: ${{ steps.check.outputs.tags }}
