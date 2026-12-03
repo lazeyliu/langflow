@@ -9,8 +9,8 @@ on:
         required: true
         default: 'latest-stable'
         options:
-          - latest-stable   # 自动获取最新正式稳定版（排除 rc/alpha/beta）
-          - custom          # 使用下方手动输入的版本号
+          - latest-stable
+          - custom
       custom_version:
         description: '指定版本号（仅在上方选 custom 时生效，如 1.3.0）'
         required: false
@@ -20,12 +20,18 @@ on:
         type: boolean
         default: false
 
+# 防止误点导致同时运行多个构建任务
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 env:
   REGISTRY: ghcr.io
 
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -54,11 +60,16 @@ jobs:
               exit 1
             fi
           else
-            # 从 PyPI 获取所有版本，严格过滤掉预发布版本（rc/a/b/dev），取最新稳定版
+            # 获取最新正式稳定版，并排除已被 PyPI 撤回 (yanked) 的版本
             VERSION=$(python3 -c "
           import urllib.request, json, re
           data = json.loads(urllib.request.urlopen('https://pypi.org/pypi/langflow/json').read())
-          stable = [v for v in data['releases'].keys() if re.fullmatch(r'\d+\.\d+\.\d+', v)]
+          stable = [
+              v for v, files in data['releases'].items()
+              if re.fullmatch(r'\d+\.\d+\.\d+', v)
+              and files
+              and not all(f.get('yanked', False) for f in files)
+          ]
           stable.sort(key=lambda s: [int(x) for x in s.split('.')])
           print(stable[-1])
           ")
@@ -66,6 +77,14 @@ jobs:
 
           echo "Target Langflow version: ${VERSION}"
           echo "version=${VERSION}" >> $GITHUB_OUTPUT
+
+          # 仅 latest-stable 模式才更新 latest 标签，避免构建旧版时覆盖 latest
+          if [ "${{ github.event.inputs.mode }}" == "latest-stable" ]; then
+            TAGS="${{ env.REGISTRY }}/${IMAGE_NAME}:${VERSION},${{ env.REGISTRY }}/${IMAGE_NAME}:latest"
+          else
+            TAGS="${{ env.REGISTRY }}/${IMAGE_NAME}:${VERSION}"
+          fi
+          echo "tags=${TAGS}" >> $GITHUB_OUTPUT
 
           if [ "${{ github.event.inputs.force_build }}" == "true" ]; then
             echo "should_build=true" >> $GITHUB_OUTPUT
@@ -90,8 +109,17 @@ jobs:
           push: true
           build-args: |
             LANGFLOW_VERSION=${{ steps.check.outputs.version }}
-          tags: |
-            ${{ env.REGISTRY }}/${{ steps.check.outputs.image_name }}:${{ steps.check.outputs.version }}
-            ${{ env.REGISTRY }}/${{ steps.check.outputs.image_name }}:latest
+          tags: ${{ steps.check.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.check.outputs.version }}
+            org.opencontainers.image.description=Langflow x86-64-v2 compatible image
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Write job summary
+        run: |
+          echo "### Langflow 构建结果" >> $GITHUB_STEP_SUMMARY
+          echo "- **目标版本**: \`${{ steps.check.outputs.version }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **执行状态**: ${{ steps.check.outputs.should_build == 'true' && '✅ 已构建并推送' || '⏭️ 镜像已存在，跳过构建' }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **镜像标签**: \`${{ steps.check.outputs.tags }}\`" >> $GITHUB_STEP_SUMMARY
