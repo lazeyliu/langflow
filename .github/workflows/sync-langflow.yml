@@ -1,14 +1,6 @@
-name: Sync & Build Langflow (x86-64-v2)
+name: Build Langflow (x86-64-v2)
 
 on:
-  schedule:
-    # 每天北京时间 04:00 (UTC 20:00) 自动检查官方新版本
-    - cron: '0 20 * * *'
-  push:
-    branches: [ "main" ]
-    paths:
-      - 'Dockerfile'
-      - '.github/workflows/sync-langflow.yml'
   workflow_dispatch:
     inputs:
       version:
@@ -59,7 +51,7 @@ jobs:
           echo "version=${VERSION}" >> $GITHUB_OUTPUT
 
           # 3. 检查 ghcr.io 是否已有该版本镜像
-          if [ "${{ github.event.inputs.force_build }}" == "true" ] || [ "${{ github.event_name }}" == "push" ]; then
+          if [ "${{ github.event.inputs.force_build }}" == "true" ]; then
             echo "should_build=true" >> $GITHUB_OUTPUT
           elif docker manifest inspect "${{ env.REGISTRY }}/${IMAGE_NAME}:${VERSION}" > /dev/null 2>&1; then
             echo "Image ${VERSION} already exists. Skipping build."
