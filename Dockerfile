@@ -1,7 +1,8 @@
-# 基于 Debian 的通用镜像，完美兼容 x86-64-v2（对齐官方 Python 3.14，如遇冷门插件不兼容可改回 3.12-slim）
 FROM python:3.14-slim
 
-# 1. 安装基础编译依赖、libpq（Postgres 驱动）以及 Node.js（供 MCP 的 npx 使用）
+# 接收工作流传入的版本号，默认 latest（留空则装最新）
+ARG LANGFLOW_VERSION
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     curl \
@@ -10,19 +11,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     npm \
     && rm -rf /var/lib/apt/lists/*
 
-# 2. 复制 uv 和 uvx（构建加速 + 供 MCP 的 uvx 使用）
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
 
 WORKDIR /app
 
-# 3. 安装 Langflow 及数据库/队列驱动
-RUN uv pip install --system --no-cache \
-    langflow \
-    psycopg2-binary \
-    "psycopg[binary]" \
-    redis
+# 如果传入了版本号就精确安装对应版本，否则安装最新
+RUN if [ -n "$LANGFLOW_VERSION" ]; then \
+      uv pip install --system --no-cache "langflow==${LANGFLOW_VERSION}" psycopg2-binary "psycopg[binary]" redis; \
+    else \
+      uv pip install --system --no-cache langflow psycopg2-binary "psycopg[binary]" redis; \
+    fi
 
-# 4. 对齐官方环境变量与端口
 ENV LANGFLOW_AUTO_LOGIN=false
 EXPOSE 7860
 
